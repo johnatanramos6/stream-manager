@@ -31,8 +31,8 @@
         }
       })();
     </script>
-    <script type="module" crossorigin src="/stream-manager/assets/index--PJQXzc8.js"></script>
-    <link rel="stylesheet" crossorigin href="/stream-manager/assets/index-BdHuXtr4.css">
+    <script type="module" crossorigin src="/stream-manager/assets/index-qq5I5cNw.js"></script>
+    <link rel="stylesheet" crossorigin href="/stream-manager/assets/index-Dyn7eZDv.css">
   </head>
 
   <body>
@@ -40,7 +40,9 @@
     <script>
       if ('serviceWorker' in navigator) {
         window.addEventListener('load', () => {
-          navigator.serviceWorker.register('/stream-manager/sw.js').catch(() => {});
+          navigator.serviceWorker.register('/stream-manager/sw.js').then((reg) => {
+            reg.update();
+          }).catch(() => {});
         });
       }
     </script>
