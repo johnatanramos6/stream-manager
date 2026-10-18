@@ -310,6 +310,7 @@ export default function FinanceSection({ subscriptions, masterAccounts, onPricin
   const [logoErrors, setLogoErrors] = useState<Record<string, boolean>>({});
   const [dbSnapshots, setDbSnapshots] = useState<any[]>([]);
   const [loadingSnapshots, setLoadingSnapshots] = useState(true);
+  const [snapshotsYearLoaded, setSnapshotsYearLoaded] = useState<number | null>(null);
 
   const fetchSnapshots = async () => {
     if (!user) return;
@@ -321,6 +322,7 @@ export default function FinanceSection({ subscriptions, masterAccounts, onPricin
       .eq('year', selectedYear);
     if (data) {
       setDbSnapshots(data);
+      setSnapshotsYearLoaded(selectedYear);
     }
     setLoadingSnapshots(false);
   };
@@ -460,7 +462,7 @@ export default function FinanceSection({ subscriptions, masterAccounts, onPricin
 
   // ── Sincronizar snapshots con la base de datos ──
   useEffect(() => {
-    if (!user || loadingSnapshots) return;
+    if (!user || loadingSnapshots || snapshotsYearLoaded !== selectedYear) return;
 
     const saveSnapshots = async () => {
       const currentYear = new Date().getFullYear();
@@ -545,7 +547,7 @@ export default function FinanceSection({ subscriptions, masterAccounts, onPricin
     };
 
     saveSnapshots();
-  }, [monthlyData, selectedYear, user, loadingSnapshots, dbSnapshots]);
+  }, [monthlyData, selectedYear, user, loadingSnapshots, dbSnapshots, snapshotsYearLoaded]);
 
   // Solo sumar meses reales (no futuros) para el total anual
   const realMonths = monthlyData.filter(m => !m.isFuture);
@@ -772,7 +774,12 @@ export default function FinanceSection({ subscriptions, masterAccounts, onPricin
               <ChevronLeft className="h-4 w-4" />
             </Button>
             <span className="text-sm font-bold min-w-[50px] text-center">{selectedYear}</span>
-            <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => setSelectedYear(y => y + 1)} disabled={selectedYear >= new Date().getFullYear()}>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setSelectedYear(y => y + 1)}
+              disabled={selectedYear >= new Date().getFullYear()}
+            >
               <ChevronRight className="h-4 w-4" />
             </Button>
           </div>

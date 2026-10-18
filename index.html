@@ -39,7 +39,9 @@
     <script>
       if ('serviceWorker' in navigator) {
         window.addEventListener('load', () => {
-          navigator.serviceWorker.register('/stream-manager/sw.js').catch(() => {});
+          navigator.serviceWorker.register('/stream-manager/sw.js').then((reg) => {
+            reg.update();
+          }).catch(() => {});
         });
       }
     </script>

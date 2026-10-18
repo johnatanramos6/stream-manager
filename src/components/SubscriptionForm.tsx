@@ -151,20 +151,41 @@ export default function SubscriptionForm({ open, onClose, onSave, initial, dynam
     setSelectedMasterAccountId(accountId);
     const ma = masterAccounts.find(m => m.id === accountId);
     if (ma) {
-      const assignedCount = allSubscriptions
-        .filter(s => (s as any).master_account_id === ma.id)
-        .reduce((sum, s) => sum + ((s as any).profiles_sold || 1), 0);
-      
-      const profileIndex = Math.max(0, Math.min(assignedCount, ma.total_profiles - 1));
       let nextPin = undefined;
       let nextName = '';
+      let profileIndex = 0;
       
-      if (ma.profiles_config && Array.isArray(ma.profiles_config)) {
-        const config = ma.profiles_config[profileIndex];
-        if (config) {
+      if (ma.profiles_config && Array.isArray(ma.profiles_config) && ma.profiles_config.length > 0) {
+        // Encontrar el primer perfil que NO esté asignado a una suscripción
+        const availableIdx = ma.profiles_config.findIndex((prof: any) => {
+          const isSold = allSubscriptions.some(s => 
+            (s as any).master_account_id === ma.id && 
+            String(s.profilePin) === String(prof.pin)
+          );
+          return !isSold;
+        });
+
+        if (availableIdx !== -1) {
+          profileIndex = availableIdx;
+          const config = ma.profiles_config[availableIdx];
           nextPin = config.pin;
           nextName = config.name || '';
+        } else {
+          // Si todos están ocupados, por defecto toma el último o dejamos en blanco
+          profileIndex = ma.profiles_config.length - 1;
+          const config = ma.profiles_config[profileIndex];
+          if (config) {
+            nextPin = config.pin;
+            nextName = config.name || '';
+          }
         }
+      } else {
+        // Fallback si no hay perfiles configurados
+        const assignedCount = allSubscriptions
+          .filter(s => (s as any).master_account_id === ma.id)
+          .reduce((sum, s) => sum + ((s as any).profiles_sold || 1), 0);
+        
+        profileIndex = Math.max(0, Math.min(assignedCount, ma.total_profiles - 1));
       }
 
       setForm(prev => ({

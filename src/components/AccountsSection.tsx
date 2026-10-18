@@ -1,6 +1,6 @@
 import { useState, useMemo, useRef } from 'react';
 import { MasterAccount } from '@/types/masterAccount';
-import { Subscription } from '@/types/subscription';
+import { Subscription, getPlatformClass } from '@/types/subscription';
 import { Contact } from '@/types/contact';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/contexts/AuthContext';
@@ -12,7 +12,8 @@ import { Textarea } from '@/components/ui/textarea';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import { formatCOP } from '@/types/platformPricing';
-import { Package, Plus, Pencil, Trash2, Eye, EyeOff, Copy, Check, Search, Mail, Lock, Users, DollarSign, CalendarDays, Phone, MessageCircle, RefreshCw, Wrench, User, AlertTriangle, Clock, ChevronDown, ChevronUp, Timer } from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
+import { Package, Plus, Pencil, Trash2, Eye, EyeOff, Copy, Check, Search, Mail, Lock, Users, DollarSign, CalendarDays, Phone, MessageCircle, RefreshCw, Wrench, User, AlertTriangle, Clock, ChevronDown, ChevronUp, Timer, ArrowUpDown } from 'lucide-react';
 import { toast } from 'sonner';
 import { getLocalDateString } from '@/lib/utils';
 
@@ -148,12 +149,54 @@ export default function AccountsSection({ accounts, subscriptions, dynamicPlatfo
   });
 
   const filtered = enrichedAccounts.filter(a => {
-    if (search && !a.account_email.toLowerCase().includes(search.toLowerCase()) && !a.platform.toLowerCase().includes(search.toLowerCase())) return false;
+    if (search) {
+      const s = search.toLowerCase();
+      const matchEmail = a.account_email.toLowerCase().includes(s);
+      const matchPlatform = a.platform.toLowerCase().includes(s);
+      const matchSupplier = (a.supplier_name || '').toLowerCase().includes(s);
+      if (!matchEmail && !matchPlatform && !matchSupplier) return false;
+    }
     if (filterPlatform !== 'all' && a.platform !== filterPlatform) return false;
     if (filterExpiry === 'expiring' && a.daysToExpiry > 3) return false;
     if (filterExpiry === 'expired' && a.daysToExpiry > 0) return false;
     return true;
   });
+
+  type SortKey = 'platform' | 'supplier' | 'purchase_date' | 'daysToExpiry' | 'available_profiles' | null;
+  type SortDir = 'asc' | 'desc';
+  const [sortKey, setSortKey] = useState<SortKey>(null);
+  const [sortDir, setSortDir] = useState<SortDir>('asc');
+
+  const handleSort = (key: SortKey) => {
+    if (sortKey === key) {
+      setSortDir(d => d === 'asc' ? 'desc' : 'asc');
+    } else {
+      setSortKey(key);
+      setSortDir('asc');
+    }
+  };
+
+  const SortHeader = ({ label, sKey, className = '' }: { label: string; sKey: SortKey; className?: string }) => (
+    <th className={`p-3 font-semibold ${className}`}>
+      <button onClick={() => handleSort(sKey)} className="inline-flex items-center gap-1 hover:text-primary transition-colors">
+        {label}
+        <ArrowUpDown className={`h-3 w-3 ${sortKey === sKey ? 'text-primary' : 'text-muted-foreground/40'}`} />
+      </button>
+    </th>
+  );
+
+  const sortedAccounts = useMemo(() => {
+    if (!sortKey) return filtered;
+    return [...filtered].sort((a, b) => {
+      const dir = sortDir === 'asc' ? 1 : -1;
+      if (sortKey === 'platform') return a.platform.localeCompare(b.platform) * dir;
+      if (sortKey === 'supplier') return (a.supplier_name || '').localeCompare(b.supplier_name || '') * dir;
+      if (sortKey === 'purchase_date') return (a.purchase_date || '').localeCompare(b.purchase_date || '') * dir;
+      if (sortKey === 'daysToExpiry') return (a.daysToExpiry - b.daysToExpiry) * dir;
+      if (sortKey === 'available_profiles') return ((a.available_profiles || 0) - (b.available_profiles || 0)) * dir;
+      return 0;
+    });
+  }, [filtered, sortKey, sortDir]);
 
   // Expiry stats
   const expiringAccounts = useMemo(() => enrichedAccounts.filter(a => a.daysToExpiry <= 3 && a.daysToExpiry > 0).sort((a, b) => a.daysToExpiry - b.daysToExpiry), [enrichedAccounts]);
@@ -444,7 +487,7 @@ export default function AccountsSection({ accounts, subscriptions, dynamicPlatfo
       <div className="flex flex-col sm:flex-row gap-2 sm:gap-3">
         <div className="relative flex-1">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-          <Input placeholder="Buscar por correo o plataforma..." value={search} onChange={e => setSearch(e.target.value)} className="pl-9" />
+          <Input placeholder="Buscar por correo, plataforma o proveedor..." value={search} onChange={e => setSearch(e.target.value)} className="pl-9" />
         </div>
         <div className="flex gap-2 w-full sm:w-auto">
           <Select value={filterPlatform} onValueChange={setFilterPlatform}>
@@ -462,7 +505,7 @@ export default function AccountsSection({ accounts, subscriptions, dynamicPlatfo
         </div>
       </div>
 
-      {/* Accounts Grid */}
+      {/* Accounts List */}
       {filtered.length === 0 ? (
         <div className="text-center py-16 text-muted-foreground">
           <Package className="h-12 w-12 mx-auto mb-3 opacity-30" />
@@ -470,202 +513,339 @@ export default function AccountsSection({ accounts, subscriptions, dynamicPlatfo
           <p className="text-xs mt-1">Agrega tu primera cuenta maestra para empezar a controlar el stock</p>
         </div>
       ) : (
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 items-start">
-          {filtered.map(account => {
-            const available = account.available_profiles!;
-            const assigned = account.assigned_profiles!;
-            const statusClass = getStatusColor(available, account.total_profiles);
-            const costPerProfile = account.total_profiles > 0 ? Math.round(account.purchase_price / account.total_profiles) : 0;
-            const isExpanded = !!expandedCards[account.id];
+        <>
+          {/* ── Desktop Table ── */}
+          <div className="hidden md:block overflow-x-auto rounded-xl border bg-card animate-fade-in mb-4">
+            <table className="w-full text-sm text-left">
+              <thead>
+                <tr className="bg-muted/50 border-b">
+                  <SortHeader label="Plataforma" sKey="platform" className="text-left" />
+                  <SortHeader label="Proveedor" sKey="supplier" className="text-left" />
+                  <th className="p-3 font-semibold text-left">Correo / Contraseña</th>
+                  <SortHeader label="Perfiles" sKey="available_profiles" className="text-left" />
+                  <SortHeader label="Fecha" sKey="purchase_date" className="text-left" />
+                  <SortHeader label="Próx. corte" sKey="daysToExpiry" className="text-left" />
+                  <th className="p-3 font-semibold text-left">Estado</th>
+                  <th className="p-3 font-semibold text-left">Costo</th>
+                  <th className="p-3 font-semibold text-left">Notas</th>
+                  <th className="p-3 font-semibold text-right">Acciones</th>
+                </tr>
+              </thead>
+              <tbody>
+                {sortedAccounts.map((account, i) => {
+                  const available = account.available_profiles!;
+                  const assigned = account.assigned_profiles!;
+                  const costPerProfile = account.total_profiles > 0 ? Math.round(account.purchase_price / account.total_profiles) : 0;
+                  const rowClass = account.daysToExpiry <= 0 ? 'row-danger' : account.daysToExpiry <= 3 ? 'row-warning' : '';
+                  const purchaseFormatted = account.purchase_date
+                    ? new Date(account.purchase_date + 'T12:00:00').toLocaleDateString('es-CO', { day: 'numeric', month: 'short' })
+                    : '—';
 
-            return (
-              <div 
-                key={account.id} 
-                className={`bg-card border rounded-xl p-4 space-y-3 hover:shadow-md transition-all cursor-pointer sm:cursor-default ${getExpiryStatus(account.daysToExpiry).border}`}
-                onClick={() => toggleExpand(account.id)}
-              >
-                {/* Header */}
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm font-bold">{account.platform}</span>
-                    {account.daysToExpiry <= 3 && (
-                      <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full border flex items-center gap-0.5 ${getExpiryStatus(account.daysToExpiry).color}`}>
-                        <Clock className="h-2.5 w-2.5" />
-                        {account.daysToExpiry <= 0 ? 'Vencida' : `${account.daysToExpiry}d`}
-                      </span>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${statusClass}`}>
-                      {available > 0 ? `${available} disponible${available > 1 ? 's' : ''}` : 'Completa'}
-                    </span>
-                    <div className="sm:hidden text-muted-foreground hover:text-foreground shrink-0 p-0.5">
-                      {isExpanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
-                    </div>
-                  </div>
-                </div>
+                  return (
+                    <tr
+                      key={account.id}
+                      className={`border-t transition-all duration-200 hover:bg-muted/40 ${rowClass}`}
+                      style={{ animationDelay: `${i * 30}ms` }}
+                    >
+                      {/* Plataforma */}
+                      <td className="p-3">
+                        <Badge className={`${getPlatformClass(account.platform)} border-0 text-xs font-semibold shadow-sm max-w-[120px] truncate block w-fit`}>
+                          {account.platform}
+                        </Badge>
+                        {account.daysToExpiry <= 3 && (
+                          <div className={`text-[10px] font-semibold flex items-center gap-0.5 mt-1 ${account.daysToExpiry <= 0 ? 'text-destructive' : 'text-amber-500'}`}>
+                            <Clock className="h-2.5 w-2.5" />
+                            <span>{account.daysToExpiry <= 0 ? 'Vencida' : `${account.daysToExpiry}d`}</span>
+                          </div>
+                        )}
+                      </td>
 
-                {/* Profile Bar */}
-                <div className="space-y-1">
-                  <div className="flex justify-between text-[10px] text-muted-foreground">
-                    <span><Users className="h-3 w-3 inline mr-1" />{assigned}/{account.total_profiles} perfiles usados</span>
-                    <span>{available} libres</span>
-                  </div>
-                  <div className="h-2 bg-muted rounded-full overflow-hidden">
-                    <div
-                      className={`h-full rounded-full transition-all duration-500 ${available <= 0 ? 'bg-red-500' : available === 1 ? 'bg-amber-500' : 'bg-emerald-500'}`}
-                      style={{ width: `${account.total_profiles > 0 ? (assigned / account.total_profiles) * 100 : 0}%` }}
-                    />
-                  </div>
-                </div>
+                      {/* Proveedor */}
+                      <td className="p-3">
+                        <div className="font-semibold text-sm">{account.supplier_name || '—'}</div>
+                        {account.supplier_phone && (
+                          <div className="text-[10px] text-muted-foreground flex items-center gap-1 mt-0.5">
+                            <Phone className="h-2.5 w-2.5" />
+                            <span>{account.supplier_phone}</span>
+                          </div>
+                        )}
+                      </td>
 
-                {/* Collapsible Content */}
-                <div className={`${isExpanded ? 'block animate-fade-in-up' : 'hidden sm:block'} space-y-3 pt-1 border-t sm:border-t-0`}>
-                  {/* Email & Password */}
-                  <div className="space-y-1.5">
-                    <div className="flex items-center gap-2 text-xs min-w-0">
-                      <Mail className="h-3 w-3 text-muted-foreground shrink-0" />
-                      <span className="font-mono truncate flex-1 min-w-0">{account.account_email}</span>
-                      <button onClick={(e) => { e.stopPropagation(); copyText(`email-${account.id}`, account.account_email); }} className="text-muted-foreground hover:text-foreground shrink-0">
-                        {copiedId === `email-${account.id}` ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
-                      </button>
-                    </div>
-                    <div className="flex items-center gap-2 text-xs min-w-0">
-                      <Lock className="h-3 w-3 text-muted-foreground shrink-0" />
-                      <span className="font-mono truncate flex-1 min-w-0">{showPasswords[account.id] ? account.account_password : '••••••••'}</span>
-                      <button onClick={(e) => { e.stopPropagation(); togglePassword(account.id); }} className="text-muted-foreground hover:text-foreground shrink-0">
-                        {showPasswords[account.id] ? <EyeOff className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
-                      </button>
-                      <button onClick={(e) => { e.stopPropagation(); copyText(`pass-${account.id}`, account.account_password); }} className="text-muted-foreground hover:text-foreground shrink-0">
-                        {copiedId === `pass-${account.id}` ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Custom Profiles list */}
-                  {account.profiles_config && Array.isArray(account.profiles_config) && account.profiles_config.length > 0 && (
-                    <div className="border-t pt-2 space-y-1">
-                      <p className="text-[9px] font-semibold text-muted-foreground flex items-center gap-1">
-                        <Users className="h-3 w-3" /> Estado de Perfiles:
-                      </p>
-                      <div className="grid grid-cols-2 gap-1.5 max-h-[120px] overflow-y-auto pr-0.5">
-                        {account.profiles_config.map((prof: any, idx: number) => {
-                          const matchingSub = subscriptions.find(s => 
-                            (s as any).master_account_id === account.id && 
-                            String(s.profilePin) === String(prof.pin)
-                          );
-                          const isSold = !!matchingSub;
-                          return (
-                            <div 
-                              key={idx} 
-                              className={`text-[9px] px-2 py-1 rounded border flex flex-col justify-between ${
-                                isSold 
-                                  ? 'bg-red-500/[0.03] border-red-500/10 text-muted-foreground' 
-                                  : 'bg-emerald-500/[0.03] border-emerald-500/10 text-emerald-600 dark:text-emerald-400'
-                              }`}
-                            >
-                              <div className="flex justify-between items-center gap-1">
-                                <span className="font-semibold truncate max-w-[70px]" title={prof.name}>
-                                  {prof.name || `Perfil ${idx + 1}`}
-                                </span>
-                                <span className="font-mono text-muted-foreground/80 shrink-0">🔑{prof.pin || 'S/N'}</span>
-                              </div>
-                              <span className="text-[8px] text-muted-foreground/80 mt-0.5 truncate">
-                                {isSold ? `👤 ${matchingSub.clientName}` : 'Disponible'}
-                              </span>
+                      {/* Correo / Contraseña */}
+                      <td className="p-3">
+                        <div className="text-xs text-muted-foreground font-mono flex items-center gap-1">
+                          <span className="truncate max-w-[160px]" title={account.account_email}>{account.account_email || '—'}</span>
+                          {account.account_email && (
+                            <button onClick={() => copyText(`email-tb-${account.id}`, account.account_email)} className="text-muted-foreground hover:text-foreground">
+                              {copiedId === `email-tb-${account.id}` ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
+                            </button>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1 mt-0.5">
+                          <span className="text-xs font-mono">
+                            {showPasswords[account.id] ? account.account_password : account.account_password ? '••••••••' : '—'}
+                          </span>
+                          {account.account_password && (
+                            <div className="flex gap-0.5">
+                              <button onClick={() => togglePassword(account.id)} className="text-muted-foreground hover:text-foreground transition-colors p-0.5">
+                                {showPasswords[account.id] ? <EyeOff className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
+                              </button>
+                              <button onClick={() => copyText(`pass-tb-${account.id}`, account.account_password)} className="text-muted-foreground hover:text-foreground transition-colors p-0.5">
+                                {copiedId === `pass-tb-${account.id}` ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
+                              </button>
                             </div>
-                          );
-                        })}
-                      </div>
+                          )}
+                        </div>
+                      </td>
+
+                      {/* Perfiles */}
+                      <td className="p-3">
+                        <div className="text-xs font-mono font-medium">
+                          {available} libres / {account.total_profiles}
+                        </div>
+                        <div className="text-[10px] text-muted-foreground">
+                          {assigned} usados
+                        </div>
+                      </td>
+
+                      {/* Fecha */}
+                      <td className="p-3 text-xs">
+                        {purchaseFormatted}
+                      </td>
+
+                      {/* Próx. corte */}
+                      <td className="p-3">
+                        <div className="text-xs">{account.expiryDate}</div>
+                        <div className={`text-[10px] font-semibold ${account.daysToExpiry <= 0 ? 'text-destructive animate-pulse-soft' : account.daysToExpiry <= 2 ? 'text-yellow-600' : 'text-muted-foreground'}`}>
+                          {account.daysToExpiry <= 0 ? '¡Vencida!' : account.daysToExpiry === 1 ? 'Mañana' : `${account.daysToExpiry} días`}
+                        </div>
+                      </td>
+
+                      {/* Estado */}
+                      <td className="p-3">
+                        {account.daysToExpiry <= 0 ? (
+                          <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold status-danger border">🔴 Vencida</span>
+                        ) : available === 0 ? (
+                          <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold status-warning border">⚠️ Completa</span>
+                        ) : (
+                          <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold status-paid border">✅ {available} libre{available > 1 ? 's' : ''}</span>
+                        )}
+                      </td>
+
+                      {/* Costo */}
+                      <td className="p-3 text-xs">
+                        <div className="font-semibold">{formatCOP(account.purchase_price)}</div>
+                        <div className="text-[10px] text-muted-foreground">{formatCOP(costPerProfile)}/p</div>
+                      </td>
+
+                      {/* Notas */}
+                      <td className="p-3 text-xs text-muted-foreground max-w-[120px] truncate" title={account.notes || ''}>
+                        {account.notes || '—'}
+                      </td>
+
+                      {/* Acciones */}
+                      <td className="p-3 text-right">
+                        <div className="flex gap-1 justify-end">
+                          {account.supplier_phone && (
+                            <Button
+                              size="icon"
+                              variant="ghost"
+                              className="h-7 w-7 text-green-600 hover:bg-green-600/10 hover:text-green-700"
+                              title="Pedir Renovación al Proveedor"
+                              onClick={() => {
+                                const phone = account.supplier_phone!.replace(/\D/g, '');
+                                const provName = account.supplier_name || 'Proveedor';
+                                const purchaseD = new Date((account.purchase_date || getLocalDateString()) + 'T12:00:00');
+                                const cutoff = new Date(purchaseD); cutoff.setDate(cutoff.getDate() + (account.duration_days || 30));
+                                const fmtDate = (d: Date) => `${d.getDate().toString().padStart(2,'0')}/${(d.getMonth()+1).toString().padStart(2,'0')}/${d.getFullYear()}`;
+                                const msg = `Hola¡ ${provName} le escribo por el siguiente servicio de ${account.platform}\n\n📧 Correo: ${account.account_email}\n🔑 Contraseña: ${account.account_password}\n🗓️ Fecha de inicio: ${fmtDate(purchaseD)}\n☢️ Fecha de fin: ${fmtDate(cutoff)}\n\nSolicito renovacion del servicio.`;
+                                window.open(`https://api.whatsapp.com/send?phone=${phone}&text=${encodeURIComponent(msg)}`, '_blank');
+                              }}
+                            >
+                              <MessageCircle className="h-4 w-4" />
+                            </Button>
+                          )}
+                          <Button
+                            size="icon"
+                            variant="ghost"
+                            className="h-7 w-7 hover:bg-emerald-500/10 text-emerald-600"
+                            onClick={() => handleRenewAccount(account)}
+                            title={`Renovar (+${account.duration_days || 30}d)`}
+                          >
+                            <RefreshCw className="h-3.5 w-3.5" />
+                          </Button>
+                          <Button
+                            size="icon"
+                            variant="ghost"
+                            className="h-7 w-7 hover:bg-primary/10 hover:text-primary"
+                            onClick={() => handleOpenForm(account)}
+                            title="Editar Cuenta Maestra"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </Button>
+                          <Button
+                            size="icon"
+                            variant="ghost"
+                            className="h-7 w-7 hover:bg-destructive/10 text-destructive"
+                            onClick={() => setDeleteId(account.id)}
+                            title="Eliminar"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </Button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+
+          {/* ── Mobile Card View (Matches Clientes) ── */}
+          <div className="md:hidden space-y-3">
+            {sortedAccounts.map((account, i) => {
+              const available = account.available_profiles!;
+              const costPerProfile = account.total_profiles > 0 ? Math.round(account.purchase_price / account.total_profiles) : 0;
+              const purchaseFormatted = account.purchase_date
+                ? new Date(account.purchase_date + 'T12:00:00').toLocaleDateString('es-CO', { day: 'numeric', month: 'short' })
+                : '—';
+
+              return (
+                <div
+                  key={account.id}
+                  className={`mobile-card relative overflow-hidden ${
+                    account.daysToExpiry <= 0
+                      ? 'border-l-4 border-l-destructive border-destructive/30 bg-destructive/5 shadow-[0_4px_12px_rgba(239,68,68,0.15)]'
+                      : account.daysToExpiry <= 3
+                        ? 'border-l-4 border-l-yellow-500 border-yellow-500/30 bg-yellow-500/5 shadow-[0_4px_12px_rgba(234,179,8,0.15)]'
+                        : ''
+                  }`}
+                  style={{ animationDelay: `${i * 50}ms` }}
+                >
+                  {/* Top row: platform + status + actions */}
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2 flex-1 min-w-0 pr-2">
+                      <Badge className={`${getPlatformClass(account.platform)} border-0 text-xs font-semibold shadow-sm max-w-[120px] truncate block`}>
+                        {account.platform}
+                      </Badge>
+                      {account.daysToExpiry <= 0 ? (
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold status-danger border">🔴 Vencida</span>
+                      ) : available === 0 ? (
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold status-warning border">⚠️ Completa</span>
+                      ) : (
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold status-paid border">✅ {available} libre{available > 1 ? 's' : ''}</span>
+                      )}
                     </div>
-                  )}
-
-                  {/* Financial info */}
-                  <div className="flex justify-between items-center text-[10px] border-t pt-2 pb-1">
-                    <span className="text-muted-foreground flex items-center gap-1"><DollarSign className="h-3 w-3" /> Costo: <span className="text-foreground font-semibold">{formatCOP(account.purchase_price)}</span></span>
-                    <span className="text-muted-foreground">P/perfil: <span className="text-foreground font-semibold">{formatCOP(costPerProfile)}</span></span>
-                  </div>
-                  <div className="flex justify-between items-center text-[10px] pb-1">
-                    <span className="text-muted-foreground flex items-center gap-1"><CalendarDays className="h-3 w-3" /> Compra: <span className="text-foreground font-semibold">{account.purchase_date || 'N/A'}</span></span>
-                    <span className={`flex items-center gap-1 ${account.daysToExpiry <= 0 ? 'text-red-500' : account.daysToExpiry <= 3 ? 'text-amber-500' : 'text-muted-foreground'}`}>
-                      <Timer className="h-3 w-3" /> Vence: <span className="font-semibold">{account.expiryDate}</span>
-                    </span>
-                  </div>
-
-                  {/* Supplier info */}
-                  {(account.supplier_name || account.supplier_phone) && (
-                    <div className="text-[10px] text-muted-foreground flex items-center gap-1 flex-wrap">
-                      {account.supplier_name && <><User className="h-3 w-3" /> <span className="text-foreground font-semibold">{account.supplier_name}</span></>}
-                      {account.supplier_name && account.supplier_phone && <span className="mx-1">|</span>}
-                      {account.supplier_phone && <><Phone className="h-3 w-3" /> <span className="text-foreground font-semibold">{account.supplier_phone}</span></>}
-                    </div>
-                  )}
-
-                  {/* Notes */}
-                  {account.notes && (
-                    <p className="text-[10px] text-muted-foreground italic truncate">📝 {account.notes}</p>
-                  )}
-
-                  {/* Actions Grid */}
-                  <div className="flex flex-col gap-1.5 pt-2 border-t">
-                    {account.supplier_phone && (
-                      <div className="flex gap-1.5">
-                        <Button size="sm" variant="outline" className="flex-1 h-7 text-[10px] text-green-600 hover:bg-green-600/10 border-green-600/30" onClick={(e) => {
-                          e.stopPropagation();
-                          const phone = account.supplier_phone!.replace(/\D/g, '');
-                          const provName = account.supplier_name || 'Proveedor';
-                          const purchaseD = new Date((account.purchase_date || getLocalDateString()) + 'T12:00:00');
-                          const cutoff = new Date(purchaseD); cutoff.setDate(cutoff.getDate() + (account.duration_days || 30));
-                          const fmtDate = (d: Date) => `${d.getDate().toString().padStart(2,'0')}/${(d.getMonth()+1).toString().padStart(2,'0')}/${d.getFullYear()}`;
-                          const msg = `Hola¡ ${provName} le escribo por el siguiente servicio de ${account.platform}\n\n📧 Correo: ${account.account_email}\n🔑 Contraseña: ${account.account_password}\n🗓️ Fecha de inicio: ${fmtDate(purchaseD)}\n☢️ Fecha de fin: ${fmtDate(cutoff)}\n\nSolicito renovacion del servicio.`;
-                          window.open(`https://api.whatsapp.com/send?phone=${phone}&text=${encodeURIComponent(msg)}`, '_blank');
-                        }}>
-                          <MessageCircle className="h-3.5 w-3.5 mr-1 shrink-0" /> <span className="truncate">Pedir Renovar</span>
+                    <div className="flex gap-1">
+                      {account.supplier_phone && (
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          className="h-8 w-8 text-green-600 hover:bg-green-600/10 hover:text-green-700"
+                          title="Pedir Renovación al Proveedor"
+                          onClick={() => {
+                            const phone = account.supplier_phone!.replace(/\D/g, '');
+                            const provName = account.supplier_name || 'Proveedor';
+                            const purchaseD = new Date((account.purchase_date || getLocalDateString()) + 'T12:00:00');
+                            const cutoff = new Date(purchaseD); cutoff.setDate(cutoff.getDate() + (account.duration_days || 30));
+                            const fmtDate = (d: Date) => `${d.getDate().toString().padStart(2,'0')}/${(d.getMonth()+1).toString().padStart(2,'0')}/${d.getFullYear()}`;
+                            const msg = `Hola¡ ${provName} le escribo por el siguiente servicio de ${account.platform}\n\n📧 Correo: ${account.account_email}\n🔑 Contraseña: ${account.account_password}\n🗓️ Fecha de inicio: ${fmtDate(purchaseD)}\n☢️ Fecha de fin: ${fmtDate(cutoff)}\n\nSolicito renovacion del servicio.`;
+                            window.open(`https://api.whatsapp.com/send?phone=${phone}&text=${encodeURIComponent(msg)}`, '_blank');
+                          }}
+                        >
+                          <MessageCircle className="h-4 w-4" />
                         </Button>
-                        <Button size="sm" variant="outline" className="flex-1 h-7 text-[10px] text-amber-600 hover:bg-amber-600/10 border-amber-600/30" onClick={(e) => {
-                          e.stopPropagation();
-                          const phone = account.supplier_phone!.replace(/\D/g, '');
-                          const provName = account.supplier_name || 'Proveedor';
-                          const purchaseD = new Date((account.purchase_date || getLocalDateString()) + 'T12:00:00');
-                          const cutoff = new Date(purchaseD); cutoff.setDate(cutoff.getDate() + (account.duration_days || 30));
-                          const fmtDate = (d: Date) => `${d.getDate().toString().padStart(2,'0')}/${(d.getMonth()+1).toString().padStart(2,'0')}/${d.getFullYear()}`;
-                          const msg = `Hola¡ ${provName} le escribo por el siguiente servicio de ${account.platform}\n\n📧 Correo: ${account.account_email}\n🔑 Contraseña: ${account.account_password}\n🗓️ Fecha de inicio: ${fmtDate(purchaseD)}\n☢️ Fecha de fin: ${fmtDate(cutoff)}\n\nSolicito soporte ante un inconveniente con el servicio.`;
-                          window.open(`https://api.whatsapp.com/send?phone=${phone}&text=${encodeURIComponent(msg)}`, '_blank');
-                        }}>
-                          <Wrench className="h-3.5 w-3.5 mr-1 shrink-0" /> <span className="truncate">Soporte</span>
-                        </Button>
-                      </div>
-                    )}
-                    
-                    <div className="flex gap-1.5">
-                      <Button size="sm" variant="outline" className="flex-1 h-7 text-[10px] text-emerald-600 hover:bg-emerald-600/10 border-emerald-600/30 font-medium" onClick={(e) => {
-                        e.stopPropagation();
-                        handleRenewAccount(account);
-                      }}>
-                        <RefreshCw className="h-3.5 w-3.5 mr-1 shrink-0" />
-                        <span className="truncate">Renovar (+{account.duration_days || 30}d)</span>
+                      )}
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        className="h-8 w-8 hover:bg-emerald-500/10 text-emerald-600"
+                        onClick={() => handleRenewAccount(account)}
+                        title={`Renovar (+${account.duration_days || 30}d)`}
+                      >
+                        <RefreshCw className="h-3.5 w-3.5" />
                       </Button>
-                      
-                      <Button size="sm" variant="outline" className="h-7 px-2.5 text-[10px]" onClick={(e) => {
-                        e.stopPropagation();
-                        handleOpenForm(account);
-                      }} title="Editar">
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        className="h-8 w-8 hover:bg-primary/10 hover:text-primary"
+                        onClick={() => handleOpenForm(account)}
+                        title="Editar Cuenta Maestra"
+                      >
                         <Pencil className="h-3.5 w-3.5" />
                       </Button>
-                      
-                      <Button size="sm" variant="outline" className="h-7 px-2.5 text-[10px] text-destructive hover:bg-destructive/10" onClick={(e) => {
-                        e.stopPropagation();
-                        setDeleteId(account.id);
-                      }} title="Eliminar">
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        className="h-8 w-8 hover:bg-destructive/10 text-destructive"
+                        onClick={() => setDeleteId(account.id)}
+                        title="Eliminar"
+                      >
                         <Trash2 className="h-3.5 w-3.5" />
                       </Button>
                     </div>
                   </div>
+
+                  {/* Proveedor name */}
+                  <div className="font-semibold text-base">{account.supplier_name || 'Sin proveedor'}</div>
+
+                  {/* Details grid */}
+                  <div className="grid grid-cols-2 gap-2 text-xs">
+                    <div>
+                      <span className="text-muted-foreground">Correo:</span>
+                      <div className="font-medium truncate font-mono">{account.account_email || '—'}</div>
+                    </div>
+                    <div>
+                      <span className="text-muted-foreground">Perfiles:</span>
+                      <div className="font-mono font-medium">{available} libres / {account.total_profiles}</div>
+                    </div>
+                    <div>
+                      <span className="text-muted-foreground">Contraseña:</span>
+                      <div className="flex items-center gap-1">
+                        <span className="font-mono font-medium">
+                          {showPasswords[account.id] ? account.account_password : account.account_password ? '••••••' : '—'}
+                        </span>
+                        {account.account_password && (
+                          <div className="flex gap-1">
+                            <button onClick={() => togglePassword(account.id)} className="text-muted-foreground">
+                              {showPasswords[account.id] ? <EyeOff className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
+                            </button>
+                            <button onClick={() => copyText(`pass-m-${account.id}`, account.account_password)} className="text-muted-foreground">
+                              {copiedId === `pass-m-${account.id}` ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                    <div>
+                      <span className="text-muted-foreground">Costo:</span>
+                      <div className="font-medium">{formatCOP(account.purchase_price)} ({formatCOP(costPerProfile)}/p)</div>
+                    </div>
+                    <div>
+                      <span className="text-muted-foreground">Fecha Compra:</span>
+                      <div className="font-medium">{purchaseFormatted}</div>
+                    </div>
+                    <div>
+                      <span className="text-muted-foreground">Próx. corte:</span>
+                      <div className="font-medium">
+                        {account.expiryDate}{' '}
+                        <span className={`text-[10px] font-semibold ${account.daysToExpiry <= 0 ? 'text-destructive' : account.daysToExpiry <= 3 ? 'text-yellow-600' : 'text-muted-foreground'}`}>
+                          ({account.daysToExpiry <= 0 ? '¡Vencida!' : `${account.daysToExpiry}d`})
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {account.notes && (
+                    <div className="text-xs text-muted-foreground pt-1 border-t border-border/50">
+                      📝 {account.notes}
+                    </div>
+                  )}
                 </div>
-              </div>
-            );
-          })}
-        </div>
+              );
+            })}
+          </div>
+        </>
       )}
 
       {/* Form Dialog */}

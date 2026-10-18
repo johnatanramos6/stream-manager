@@ -14,17 +14,45 @@ export function useContacts(userId: string | undefined) {
   useEffect(() => {
     if (!userId) return;
     const fetch = async () => {
+      // 1. Cargar desde localStorage como respaldo rápido/offline
+      const cached = localStorage.getItem(`contacts_${userId}`);
+      if (cached) {
+        try {
+          setContacts(JSON.parse(cached));
+        } catch (e) {
+          console.error("Error parsing local contacts", e);
+        }
+      }
+
+      // 2. Intentar cargar desde Supabase
       const { data, error } = await supabase
         .from('contacts')
         .select('*')
         .eq('vendor_id', userId)
         .order('name', { ascending: true });
-      if (data) setContacts(data);
-      if (error) console.error('Error loading contacts:', error);
+        
+      if (!error && data) {
+        // Si Supabase responde correctamente, actualizamos con la nube
+        setContacts(data);
+        if (data.length > 0) {
+           localStorage.setItem(`contacts_${userId}`, JSON.stringify(data));
+        }
+      }
+      
+      if (error) {
+         console.error('Error loading contacts from Supabase (fallback to local):', error);
+      }
       setLoaded(true);
     };
     fetch();
   }, [userId]);
+
+  // Mantener localStorage sincronizado ante cualquier cambio local
+  useEffect(() => {
+    if (userId && contacts.length > 0) {
+      localStorage.setItem(`contacts_${userId}`, JSON.stringify(contacts));
+    }
+  }, [userId, contacts]);
 
   // Filtrar por tipo
   const clients = useMemo(() => contacts.filter(c => c.type === 'client'), [contacts]);
