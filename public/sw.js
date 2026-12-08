@@ -1,4 +1,4 @@
-const CACHE_NAME = 'streammanager-v4';
+const CACHE_NAME = 'streammanager-v5';
 const ASSETS_TO_CACHE = [
   '/stream-manager/',
   '/stream-manager/index.html',

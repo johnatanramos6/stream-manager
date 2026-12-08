@@ -107,19 +107,49 @@ export default function SubscriptionForm({ open, onClose, onSave, initial, dynam
     setSelectedMasterAccountId('');
   }, [form.platform, initial]);
 
-  // ── Autocompletado de clientes ──
+  // ── Autocompletado de clientes (combinando contactos guardados + suscripciones activas) ──
+  const mergedClientContacts = useMemo(() => {
+    const map = new Map<string, Contact>();
+    for (const c of clientContacts) {
+      if (!c.name?.trim()) continue;
+      map.set(c.name.trim().toLowerCase(), c);
+    }
+    for (const s of allSubscriptions) {
+      const name = s.clientName?.trim();
+      if (!name) continue;
+      const key = name.toLowerCase();
+      const existing = map.get(key);
+      if (!existing) {
+        map.set(key, {
+          id: `sub_${s.id}`,
+          vendor_id: '',
+          name,
+          phone: s.clientPhone?.trim() || null,
+          type: 'client',
+          created_at: '',
+          updated_at: '',
+        });
+      } else if (!existing.phone && s.clientPhone?.trim()) {
+        map.set(key, { ...existing, phone: s.clientPhone.trim() });
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
+  }, [clientContacts, allSubscriptions]);
+
   const clientSuggestions = useMemo(() => {
-    if (!form.clientName || form.clientName.trim().length < 2) return [];
-    const q = form.clientName.trim().toLowerCase();
-    return clientContacts
-      .filter(c => c.name.toLowerCase().includes(q))
+    const q = (form.clientName || '').trim().toLowerCase();
+    if (!q) {
+      return mergedClientContacts.slice(0, 20);
+    }
+    return mergedClientContacts
+      .filter(c => c.name.toLowerCase().includes(q) || (c.phone || '').toLowerCase().includes(q))
       .sort((a, b) => {
         const aStarts = a.name.toLowerCase().startsWith(q) ? 0 : 1;
         const bStarts = b.name.toLowerCase().startsWith(q) ? 0 : 1;
         return aStarts - bStarts || a.name.localeCompare(b.name);
       })
-      .slice(0, 8);
-  }, [form.clientName, clientContacts]);
+      .slice(0, 15);
+  }, [form.clientName, mergedClientContacts]);
 
   const handleClientNameChange = (name: string) => {
     setForm(prev => ({ ...prev, clientName: name }));
@@ -130,10 +160,20 @@ export default function SubscriptionForm({ open, onClose, onSave, initial, dynam
     setForm(prev => ({
       ...prev,
       clientName: contact.name,
-      // Solo auto-rellenar si el campo de teléfono está vacío
-      ...((!prev.clientPhone && contact.phone) ? { clientPhone: contact.phone } : {})
+      clientPhone: contact.phone || prev.clientPhone || ''
     }));
     setShowClientSuggestions(false);
+  };
+
+  const handleClientBlur = () => {
+    if (!form.clientPhone?.trim() && form.clientName?.trim()) {
+      const q = form.clientName.trim().toLowerCase();
+      const exactMatch = mergedClientContacts.find(c => c.name.trim().toLowerCase() === q);
+      if (exactMatch?.phone) {
+        setForm(prev => (prev.clientPhone?.trim() ? prev : { ...prev, clientPhone: exactMatch.phone || '' }));
+      }
+    }
+    setTimeout(() => setShowClientSuggestions(false), 200);
   };
 
   const handleEmailChange = (email: string) => {
@@ -295,7 +335,7 @@ export default function SubscriptionForm({ open, onClose, onSave, initial, dynam
                 value={form.clientName} 
                 onChange={e => handleClientNameChange(e.target.value)} 
                 onFocus={() => setShowClientSuggestions(true)}
-                onBlur={() => setTimeout(() => setShowClientSuggestions(false), 200)}
+                onBlur={handleClientBlur}
                 required 
                 placeholder="Nombre del cliente" 
                 autoComplete="off"
@@ -318,8 +358,8 @@ export default function SubscriptionForm({ open, onClose, onSave, initial, dynam
                   ))}
                 </div>
               )}
-              {clientContacts.length > 0 && !form.clientName && (
-                <p className="text-[10px] text-muted-foreground">💡 Escribe para buscar clientes registrados</p>
+              {mergedClientContacts.length > 0 && !form.clientName && (
+                <p className="text-[10px] text-muted-foreground">💡 Escribe o selecciona un cliente guardado ({mergedClientContacts.length})</p>
               )}
             </div>
           </div>

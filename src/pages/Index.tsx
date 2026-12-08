@@ -243,7 +243,34 @@ function IndexContent() {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Hook de contactos persistentes (autocompletado)
-  const { clients: clientContacts, providers: providerContacts, upsertContact } = useContacts(user?.id);
+  const { clients: clientContacts, providers: providerContacts, loaded: contactsLoaded, upsertContact, syncContactsBatch } = useContacts(user?.id);
+  const syncedRecordsRef = useRef<Set<string>>(new Set());
+
+  // Respaldar automáticamente en contactos todos los clientes y proveedores existentes en la app
+  useEffect(() => {
+    if (!contactsLoaded || !user?.id) return;
+    const pendingItems: Array<{ name: string; phone?: string | null; type: 'client' | 'provider' }> = [];
+
+    for (const s of subs) {
+      const recKey = `sub:${s.id}:${s.clientName}:${s.clientPhone || ''}`;
+      if (s.clientName?.trim() && !syncedRecordsRef.current.has(recKey)) {
+        syncedRecordsRef.current.add(recKey);
+        pendingItems.push({ name: s.clientName, phone: s.clientPhone || null, type: 'client' });
+      }
+    }
+
+    for (const ma of masterAccounts) {
+      const recKey = `ma:${ma.id}:${ma.supplier_name || ''}:${ma.supplier_phone || ''}`;
+      if (ma.supplier_name?.trim() && !syncedRecordsRef.current.has(recKey)) {
+        syncedRecordsRef.current.add(recKey);
+        pendingItems.push({ name: ma.supplier_name, phone: ma.supplier_phone || null, type: 'provider' });
+      }
+    }
+
+    if (pendingItems.length > 0) {
+      syncContactsBatch(pendingItems);
+    }
+  }, [contactsLoaded, user?.id, subs, masterAccounts, syncContactsBatch]);
 
   const dynamicPlatforms = Array.isArray(pricingConfig) 
     ? pricingConfig.map(p => p?.platform || '').filter(p => p.trim() !== '')
@@ -564,6 +591,12 @@ function IndexContent() {
         }
 
         setSubs(prev => [...newSubs, ...prev]);
+        // Guardar también los clientes importados en el directorio persistente
+        syncContactsBatch(
+          newSubs
+            .filter(s => s.clientName?.trim())
+            .map(s => ({ name: s.clientName, phone: s.clientPhone || null, type: 'client' as const }))
+        );
         toast.success(`Se importaron ${newSubs.length} clientes a la nube`);
       } else if (skipped > 0) {
         toast.info(`Se omitieron ${skipped} clientes repetidos.`);
@@ -603,7 +636,7 @@ function IndexContent() {
 
     // Guardar contacto del cliente automáticamente (persistente)
     if (sub.clientName?.trim()) {
-      upsertContact(sub.clientName, sub.clientPhone || null, 'client');
+      await upsertContact(sub.clientName, sub.clientPhone || null, 'client');
     }
 
     // Sincronizar PIN o Nombre del perfil a la cuenta maestra en Supabase y localmente
@@ -829,6 +862,11 @@ function IndexContent() {
 
   const handleDeleteConfirm = async () => {
     if (deleteId) {
+      // Asegurar que los datos del cliente queden guardados antes de eliminar la suscripción
+      const subToDelete = subs.find(s => s.id === deleteId);
+      if (subToDelete?.clientName?.trim()) {
+        await upsertContact(subToDelete.clientName, subToDelete.clientPhone || null, 'client');
+      }
       await supabase.from('subscriptions').delete().eq('id', deleteId);
       setSubs(prev => prev.filter(s => s.id !== deleteId));
       toast.success('Suscripción eliminada de la nube');
